@@ -73,8 +73,26 @@ jobs:
           NOTES=$(printf 'Navia offline road data, OSM state %s.\n\n%s\n\n© OpenStreetMap contributors, ODbL 1.0 — https://www.openstreetmap.org/copyright. Extract: Geofabrik GmbH.' "${DATA_DATE}" "$(cat ../report.md)")
           # Draft first: the release only becomes "latest" once every pack is uploaded.
           gh release create "${TAG}" --draft --title "Road data ${DATA_DATE}" --notes "${NOTES}"
-          ls *.zip | xargs -n 20 gh release upload "${TAG}" --clobber
-          gh release upload "${TAG}" manifest.json --clobber
+          upload_with_retry() {
+            local n=0
+            until gh release upload "${TAG}" "$@" --clobber; do
+              n=$((n+1))
+              if [ "$n" -ge 8 ]; then
+                echo "upload failed after $n attempts: $*" >&2
+                return 1
+              fi
+              echo "upload failed, retry $n in $((n*30))s"
+              sleep $((n*30))
+            done
+          }
+          mapfile -t files < <(ls *.zip)
+          batch=8
+          for ((i=0; i<${#files[@]}; i+=batch)); do
+            chunk=("${files[@]:i:batch}")
+            upload_with_retry "${chunk[@]}"
+            sleep 5
+          done
+          upload_with_retry manifest.json
           gh release edit "${TAG}" --draft=false --latest
 
       - name: Verify published assets
